@@ -8,7 +8,9 @@ Baixe `Monitora_Processo.exe` na página de Releases e execute no Windows com Wi
 
 ## Atualizações automáticas
 
-Ao abrir, o executável consulta a última release estável deste repositório. Se houver uma versão superior, baixa o executável e o SHA-256, verifica a integridade, substitui o arquivo e reinicia. A versão anterior fica ao lado do executável com o sufixo `.previous-<id>`. Sem internet ou permissão de escrita, a versão atual continua disponível.
+Ao abrir, o executável consulta a última release estável deste repositório. Se houver uma versão superior, baixa o executável e o SHA-256, verifica a integridade e avisa antes de reiniciar. A nova versão abre automaticamente e remove os backups `.previous-<id>` correspondentes ao executável após a janela abrir. Sem internet ou permissão de escrita, a versão atual continua disponível.
+
+O aviso depende do atualizador da versão instalada. Versões anteriores à 1.0.3 podem atualizar sem exibir o aviso.
 
 O SHA-256 protege contra arquivos corrompidos. A autenticidade depende da segurança da conta e das releases do GitHub. Para desativar a consulta, defina `MONITORA_DISABLE_UPDATES=1` no ambiente antes de iniciar.
 

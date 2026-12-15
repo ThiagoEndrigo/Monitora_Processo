@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Reflection;
 using System.Web.Script.Serialization;
 
@@ -22,6 +23,22 @@ internal static class UpdaterTests
                 throw new Exception("Arquivo desconhecido aceito.");
             }
             catch(TargetInvocationException) {}
+            string folder=Path.Combine(Path.GetTempPath(),"spw-cleanup-test-"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                string target=Path.Combine(folder,"Monitora Processo.exe");
+                string backup=target+".previous-"+new string('a',32);
+                string unrelated=Path.Combine(folder,"Outro.exe.previous-"+new string('a',32));
+                string invalid=target+".previous-invalido";
+                File.WriteAllText(backup,"backup");
+                File.WriteAllText(unrelated,"outro");
+                File.WriteAllText(invalid,"invalido");
+                UpdateCleanup.RemoveBackups(target);
+                if(File.Exists(backup) || !File.Exists(unrelated) || !File.Exists(invalid))
+                    throw new Exception("Limpeza de backups divergente.");
+            }
+            finally { Directory.Delete(folder,true); }
             Console.WriteLine("Testes do atualizador passaram.");
             return 0;
         }

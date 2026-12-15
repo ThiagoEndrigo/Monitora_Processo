@@ -224,7 +224,10 @@ $script:UiTimer.Add_Tick({if(-not $script:Monitoring){return};$s=[MonitorCore]::
 $script:StartButton.Add_Click({$p=$script:PatternBox.Text.Trim();if([string]::IsNullOrWhiteSpace($p) -or $p -match '^\*+$'){[System.Windows.Forms.MessageBox]::Show('Informe um padrao especifico, como GourmetSPW*','Monitora Processo')|Out-Null;return};if($p -ne $script:Applied){$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:CpuSince=$null;$script:CpuLongest=[TimeSpan]::Zero;$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{};$script:Applied=$p;Log ('PADRAO '+$p+'; painel reiniciado; histórico anterior mantido.')};$script:Pattern=$p;$script:History=Join-Path $script:Base ('Monitor_History_{0}.txt' -f (Get-Date -Format yyyyMMdd));$script:PatternBox.Enabled=$false;$script:Monitoring=$true;$script:Stopped=$false;$script:CpuSince=$null;$script:PrivateSince=$null;$script:KillCpuSince=$null;$script:KillMemSince=$null;$script:LastTicks=0;$script:LastError=$null;[MonitorCore]::Start($p,$script:History);$script:UiTimer.Start();$script:StartButton.Enabled=$false;$script:StopButton.Enabled=$true;Log ('INICIO coleta 500 ms: '+$p)})
 $script:StopButton.Add_Click({Finish-Alerts 'pausa solicitada' (Get-Date);$script:Monitoring=$false;$script:UiTimer.Stop();[MonitorCore]::Stop();$script:PatternBox.Enabled=$true;$script:StartButton.Enabled=$true;$script:StopButton.Enabled=$false;$script:CpuSince=$null;$script:PrivateSince=$null;$script:KillCpuSince=$null;$script:KillMemSince=$null;Log 'PAUSA; edite o padrao e inicie para continuar.'})
 $open.Add_Click({if(Test-Path $script:History){Start-Process notepad.exe -ArgumentList ('"'+$script:History+'"')}else{[System.Windows.Forms.MessageBox]::Show('Inicie a coleta para criar o histórico TXT.','Monitora Processo')|Out-Null}})
-$form.Add_Shown({Log 'Pronto. O histórico TXT é atualizado e descarregado em disco a cada amostra de 500 ms.'})
+$form.Add_Shown({
+    if('UpdateCleanup' -as [type]){[UpdateCleanup]::Complete()}
+    Log 'Pronto. O histórico TXT é atualizado e descarregado em disco a cada amostra de 500 ms.'
+})
 $form.Add_FormClosed({$script:UiTimer.Stop();[MonitorCore]::Stop()})
 [void]$form.ShowDialog()
 

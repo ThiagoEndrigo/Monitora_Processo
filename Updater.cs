@@ -67,7 +67,7 @@ internal static class Updater
         try
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            string json=Encoding.UTF8.GetString(ReadSmall("https://api.github.com/repos/"+Repo+"/releases/latest",1024*1024));
+            string json=Encoding.UTF8.GetString(ReadSmall("https://api.github.com/repos/"+Repo+"/releases/latest?t="+DateTime.UtcNow.Ticks,1024*1024));
             Release release=new JavaScriptSerializer().Deserialize<Release>(json);
             if(release==null || release.tag_name==null || !Regex.IsMatch(release.tag_name,@"^v\d+\.\d+\.\d+$")) return false;
             Version latest;
@@ -93,6 +93,9 @@ internal static class Updater
                 }
             }
             if(Hash(stage)!=checksum) throw new IOException("SHA256 divergente.");
+            MessageBox.Show(
+                "A versão "+latest+" está pronta para instalar.\n\nO aplicativo será fechado, atualizado e aberto novamente automaticamente.",
+                "Atualização do Monitora Processo",MessageBoxButtons.OK,MessageBoxIcon.Information);
             string folder=Path.Combine(Path.GetTempPath(),"MonitoraSPW-updater-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             string helper=Path.Combine(folder,"MonitoraUpdater.exe");
@@ -160,5 +163,31 @@ internal static class Updater
         }
         catch(Exception error) { MessageBox.Show("Não foi possível aplicar a atualização. "+error.Message,"Monitora Processo"); }
         return true;
+    }
+}
+
+public static class UpdateCleanup
+{
+    public static void Complete()
+    {
+        try { RemoveBackups(typeof(UpdateCleanup).Assembly.Location); } catch {}
+    }
+
+    internal static void RemoveBackups(string target)
+    {
+        string directory=Path.GetDirectoryName(Path.GetFullPath(target));
+        string prefix=Path.GetFileName(target)+".previous-";
+        foreach(string file in Directory.GetFiles(directory))
+        {
+            string name=Path.GetFileName(file);
+            if(!name.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)
+               || !Regex.IsMatch(name.Substring(prefix.Length),@"\A[0-9a-fA-F]{32}\z")) continue;
+            try
+            {
+                if((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0) File.Delete(file);
+            }
+            catch(IOException) {}
+            catch(UnauthorizedAccessException) {}
+        }
     }
 }
