@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Reflection;
 using System.Management.Automation;
@@ -25,6 +25,7 @@ internal static class SpwHost
             using(StreamReader reader=new StreamReader(input)) { script=reader.ReadToEnd(); }
             Environment.SetEnvironmentVariable("MONITOR_GOURMET_BASE",AppDomain.CurrentDomain.BaseDirectory);
             Environment.SetEnvironmentVariable("MONITOR_GOURMET_ICON",icon);
+            Environment.SetEnvironmentVariable("MONITORA_VERSION",assembly.GetName().Version.ToString(3));
             using(Runspace runspace=RunspaceFactory.CreateRunspace())
             {
                 runspace.ApartmentState=System.Threading.ApartmentState.STA;
