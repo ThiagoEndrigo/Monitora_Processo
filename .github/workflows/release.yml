@@ -1,0 +1,30 @@
+name: Publicar versão
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Conferir versão
+        shell: powershell
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'A tag deve corresponder a VERSION.' }
+      - name: Compilar
+        shell: powershell
+        run: .\Build.ps1
+      - name: Testar atualizador
+        shell: powershell
+        run: .\Test.ps1
+      - name: Publicar release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" "dist/Monitora_Processo.exe" "dist/Monitora_Processo.exe.sha256" --verify-tag --title "Monitora Processo $env:GITHUB_REF_NAME" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao publicar release.' }

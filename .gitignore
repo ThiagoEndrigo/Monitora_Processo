@@ -1,0 +1,7 @@
+*.log
+Monitor_History_*
+*.exe
+*.exe.previous-*
+*.tmp
+dist/
+.vs/
