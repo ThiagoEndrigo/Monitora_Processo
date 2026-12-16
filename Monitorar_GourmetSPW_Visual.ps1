@@ -52,23 +52,23 @@ $script:Monitoring=$false;$script:Stopped=$false;$script:Sessions=@{};$script:Co
 $script:Peaks=@{CPU=@{V=0;T=$null};Working=@{V=0;T=$null};Private=@{V=0;T=$null};Threads=@{V=0;T=$null};Handles=@{V=0;T=$null};Read=@{V=0;T=$null};Write=@{V=0;T=$null}};$script:CpuSince=$null;$script:CpuLongest=[TimeSpan]::Zero;$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:KillCpuSince=$null;$script:KillMemSince=$null
 function Log([string]$m) {
     $m = $m -replace '[\r\n]+',' '
-    $line = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') + ' | ' + $m
+    $line = (Get-Date -Format 'dd/MM/yyyy HH:mm:ss.fff') + ' | ' + $m
     $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($line + [Environment]::NewLine)
     $f = [System.IO.File]::Open($script:LogPath,[System.IO.FileMode]::Append,[System.IO.FileAccess]::Write,[System.IO.FileShare]::ReadWrite)
     try { $f.Write($bytes,0,$bytes.Length); $f.Flush($true) } finally { $f.Dispose() }
     $script:LogBox.AppendText($line + [Environment]::NewLine); $script:LogBox.SelectionStart = $script:LogBox.TextLength; $script:LogBox.ScrollToCaret()
 }
 function Dur([TimeSpan]$d){'{0:00}:{1:00}:{2:00}' -f [Math]::Floor($d.TotalHours),$d.Minutes,$d.Seconds}
-function Finish-Alerts([string]$reason,[datetime]$at){foreach($key in @($script:Alerts.Keys)){$peak=$script:Alerts[$key];Log ("PICO FINALIZADO ({0}): {1}; máximo {2:N1} {3} às {4}; começou às {5}; duração {6}" -f $reason,$key,$peak.Maximum,$peak.Unit,$peak.PeakAt.ToString('yyyy-MM-dd HH:mm:ss.fff'),$peak.Start.ToString('yyyy-MM-dd HH:mm:ss.fff'),(Dur ($at-$peak.Start)));$script:Alerts.Remove($key)}}
+function Finish-Alerts([string]$reason,[datetime]$at){foreach($key in @($script:Alerts.Keys)){$peak=$script:Alerts[$key];Log ("PICO FINALIZADO ({0}): {1}; máximo {2:N1} {3} às {4}; começou às {5}; duração {6}" -f $reason,$key,$peak.Maximum,$peak.Unit,$peak.PeakAt.ToString('dd/MM/yyyy HH:mm:ss.fff'),$peak.Start.ToString('dd/MM/yyyy HH:mm:ss.fff'),(Dur ($at-$peak.Start)));$script:Alerts.Remove($key)}}
 function Clear-Stats{$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:CpuSince=$null;$script:CpuLongest=[TimeSpan]::Zero;$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{}}
 function Update-Sample($s) {
     $t = $s.At
     $openCount=[int]$s.Items.Count
     if($openCount -gt $script:ConcurrentPeak.Count){
         $script:ConcurrentPeak.Count=$openCount;$script:ConcurrentPeak.At=$t
-        if($openCount -gt 0){Log ("RECORDE SIMULTÂNEO: {0} processo(s) abertos às {1}" -f $openCount,$t.ToString('yyyy-MM-dd HH:mm:ss.fff'))}
+        if($openCount -gt 0){Log ("RECORDE SIMULTÂNEO: {0} processo(s) abertos às {1}" -f $openCount,$t.ToString('dd/MM/yyyy HH:mm:ss.fff'))}
     }
-    $simultaneousAt=if($script:ConcurrentPeak.At){$script:ConcurrentPeak.At.ToString('yyyy-MM-dd HH:mm:ss.fff')}else{'--'}
+    $simultaneousAt=if($script:ConcurrentPeak.At){$script:ConcurrentPeak.At.ToString('dd/MM/yyyy HH:mm:ss.fff')}else{'--'}
     $script:OpenValue.Text=[string]$openCount
     $script:OpenValue.ForeColor=if($openCount -gt 0){[System.Drawing.Color]::ForestGreen}else{[System.Drawing.Color]::DarkSlateBlue}
     $script:RecordValue.Text=if($script:ConcurrentPeak.At){[string]$script:ConcurrentPeak.Count}else{'—'}
@@ -78,9 +78,9 @@ function Update-Sample($s) {
     foreach($key in $metrics.Keys){if($metrics[$key] -gt $script:Peaks[$key].V){$script:Peaks[$key].V=$metrics[$key];$script:Peaks[$key].T=$t}}
     if($s.Cpu -ge 80){if($null -eq $script:CpuSince){$script:CpuSince=$t};$d=$t-$script:CpuSince;if($d -gt $script:CpuLongest){$script:CpuLongest=$d}}else{$script:CpuSince=$null}
     $privateMb=$s.Private/1MB;if($privateMb -ge 2048){if($null -eq $script:PrivateSince){$script:PrivateSince=$t};$d=$t-$script:PrivateSince;if($d -gt $script:PrivateLongest){$script:PrivateLongest=$d}}else{$script:PrivateSince=$null}
-    $cpuAt=if($script:Peaks.CPU.T){$script:Peaks.CPU.T.ToString('yyyy-MM-dd HH:mm:ss.fff')}else{'--'}
-    $wsAt=if($script:Peaks.Working.T){$script:Peaks.Working.T.ToString('yyyy-MM-dd HH:mm:ss.fff')}else{'--'}
-    $privateAt=if($script:Peaks.Private.T){$script:Peaks.Private.T.ToString('yyyy-MM-dd HH:mm:ss.fff')}else{'--'}
+    $cpuAt=if($script:Peaks.CPU.T){$script:Peaks.CPU.T.ToString('dd/MM/yyyy HH:mm:ss.fff')}else{'--'}
+    $wsAt=if($script:Peaks.Working.T){$script:Peaks.Working.T.ToString('dd/MM/yyyy HH:mm:ss.fff')}else{'--'}
+    $privateAt=if($script:Peaks.Private.T){$script:Peaks.Private.T.ToString('dd/MM/yyyy HH:mm:ss.fff')}else{'--'}
     $script:PeakLine1.Text=('PICO MÁXIMO DA SESSÃO | CPU do grupo: {0:N1}% às {1} | RAM em uso: {2:N0} MB às {3}' -f $script:Peaks.CPU.V,$cpuAt,$script:Peaks.Working.V,$wsAt)
     $script:PeakLine2.Text=('Pico de memória privada: {0:N0} MB às {1} | Maior duração CPU >=80%: {2}' -f $script:Peaks.Private.V,$privateAt,(Dur $script:CpuLongest))
     $wsAt=if($script:Peaks.Working.T){$script:Peaks.Working.T.ToString('HH:mm:ss.fff')}else{'--'}
@@ -88,13 +88,13 @@ function Update-Sample($s) {
     foreach($p in $s.Items){
         $id=[string]$p.Id;$active[$id]=$true;$session=$script:Sessions[$id]
         if(-not $session -or $session.Closed){
-            $ix=$script:SessionGrid.Rows.Add($p.Name,$p.Id,$p.Started.ToString('yyyy-MM-dd HH:mm:ss'),'-','00:00:00','0','0','ABERTO')
+            $ix=$script:SessionGrid.Rows.Add($p.Name,$p.Id,$p.Started.ToString('dd/MM/yyyy HH:mm:ss'),'-','00:00:00','0','0','ABERTO')
             $row=$script:SessionGrid.Rows[$ix];$row.Cells['State'].Style.ForeColor=[System.Drawing.Color]::ForestGreen;$session=@{Name=$p.Name;Id=$p.Id;Started=$p.Started;Closed=$false;Row=$row};$script:Sessions[$id]=$session
-            Log ("PROCESSO ABERTO: {0}; PID {1}; {2}" -f $p.Name,$p.Id,$p.Started.ToString('yyyy-MM-dd HH:mm:ss.fff'))
+            Log ("PROCESSO ABERTO: {0}; PID {1}; {2}" -f $p.Name,$p.Id,$p.Started.ToString('dd/MM/yyyy HH:mm:ss.fff'))
         }
         $r=$session.Row;$r.Cells['CPU'].Value=('{0:N1}' -f $p.Cpu);$r.Cells['WS'].Value=('{0:N0}' -f ($p.Working/1MB));$r.Cells['Dur'].Value=Dur ($t-$session.Started)
     }
-    foreach($id in @($script:Sessions.Keys)){$x=$script:Sessions[$id];if(-not $x.Closed -and -not $active.ContainsKey([string]$id)){$x.Closed=$true;$x.Row.Cells['Closed'].Value=$t.ToString('yyyy-MM-dd HH:mm:ss');$x.Row.Cells['Dur'].Value=Dur ($t-$x.Started);$x.Row.Cells['State'].Value='FECHADO';$x.Row.Cells['State'].Style.ForeColor=[System.Drawing.Color]::DimGray;Log ("PROCESSO FECHADO: {0}; PID {1}; duração {2}" -f $x.Name,$x.Id,(Dur ($t-$x.Started)))}}
+    foreach($id in @($script:Sessions.Keys)){$x=$script:Sessions[$id];if(-not $x.Closed -and -not $active.ContainsKey([string]$id)){$x.Closed=$true;$x.Row.Cells['Closed'].Value=$t.ToString('dd/MM/yyyy HH:mm:ss');$x.Row.Cells['Dur'].Value=Dur ($t-$x.Started);$x.Row.Cells['State'].Value='FECHADO';$x.Row.Cells['State'].Style.ForeColor=[System.Drawing.Color]::DimGray;Log ("PROCESSO FECHADO: {0}; PID {1}; duração {2}" -f $x.Name,$x.Id,(Dur ($t-$x.Started)))}}
     $script:SessionGrid.Sort($script:SessionGrid.Columns['Opened'],[System.ComponentModel.ListSortDirection]::Descending)
     [void]$script:Graph.Add([pscustomobject]@{At=$t;Cpu=$s.Cpu;Private=($s.Private/1MB)});while($script:Graph.Count -gt 240){$script:Graph.RemoveAt(0)};$script:CpuChart.Invalidate();$script:MemChart.Invalidate()
     $checks=@(
@@ -109,12 +109,12 @@ function Update-Sample($s) {
       $key=[string]$check.Name;$value=[double]$check.Value
       if($check.Active -and -not $script:Alerts.ContainsKey($key)){
         $script:Alerts[$key]=@{Start=$t;Maximum=$value;PeakAt=$t;Unit=$check.Unit}
-        Log ("PICO INICIADO: {0}; passou do limite às {1}; valor inicial {2:N1} {3}" -f $key,$t.ToString('yyyy-MM-dd HH:mm:ss.fff'),$value,$check.Unit)
+        Log ("PICO INICIADO: {0}; passou do limite às {1}; valor inicial {2:N1} {3}" -f $key,$t.ToString('dd/MM/yyyy HH:mm:ss.fff'),$value,$check.Unit)
       }elseif($check.Active){
         if($value -gt $script:Alerts[$key].Maximum){$script:Alerts[$key].Maximum=$value;$script:Alerts[$key].PeakAt=$t}
       }elseif($script:Alerts.ContainsKey($key)){
         $peak=$script:Alerts[$key]
-        Log ("PICO REGISTRADO: {0}; máximo {1:N1} {2} às {3}; começou às {4}; duração {5}" -f $key,$peak.Maximum,$peak.Unit,$peak.PeakAt.ToString('yyyy-MM-dd HH:mm:ss.fff'),$peak.Start.ToString('yyyy-MM-dd HH:mm:ss.fff'),(Dur ($t-$peak.Start)))
+        Log ("PICO REGISTRADO: {0}; máximo {1:N1} {2} às {3}; começou às {4}; duração {5}" -f $key,$peak.Maximum,$peak.Unit,$peak.PeakAt.ToString('dd/MM/yyyy HH:mm:ss.fff'),$peak.Start.ToString('dd/MM/yyyy HH:mm:ss.fff'),(Dur ($t-$peak.Start)))
         $script:Alerts.Remove($key)
       }
     }
