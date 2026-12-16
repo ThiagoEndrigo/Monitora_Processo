@@ -2,6 +2,10 @@
 
 Monitor de processos para Windows com painel de CPU, memória, contagem simultânea, gráficos e histórico local.
 
+O botão **Consumo da máquina** abre os cinco maiores consumidores de CPU e RAM. A lista é atualizada a cada 2 segundos e inclui o nome e o PID de cada processo. A CPU é medida como percentual da capacidade total do computador. A RAM mostra o conjunto de trabalho do processo, que pode incluir páginas compartilhadas.
+
+O painel identifica a CPU dos processos monitorados e a CPU geral do PC. Alertas sustentados de CPU geral a partir de 90% ou RAM física a partir de 85%, durante 10 segundos, registram os maiores consumidores no log. Os alertas de CPU e memória do grupo também registram os rankings disponíveis. Processos sem permissão de leitura podem ficar fora da lista.
+
 ## Executar
 
 Baixe `Monitora_Processo.exe` na página de Releases e execute no Windows com Windows PowerShell 5.1 disponível. Os históricos e logs são gravados na pasta do programa.

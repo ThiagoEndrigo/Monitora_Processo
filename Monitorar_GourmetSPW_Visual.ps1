@@ -43,6 +43,96 @@ public static class MonitorCore {
  static void EnsureHeader(string f){lock(fileGate){if(!File.Exists(f)||new FileInfo(f).Length==0)File.WriteAllText(f,"Histórico do Monitor de Processos"+Environment.NewLine+"Amostragem: 500 ms | Formato: texto UTF-8"+Environment.NewLine+"Data/hora | Padrão | Processo | PID | CPU % | RAM (MB) | Memória privada (MB) | Threads | Handles | Leitura (MB/s) | Escrita (MB/s) | CPU do PC % | Erro"+Environment.NewLine,new UTF8Encoding(true));}}
  static void Save(ProcSample s){var b=new StringBuilder();string t=s.At.ToString("yyyy-MM-dd HH:mm:ss.fff",CultureInfo.InvariantCulture);string pat=Clean(s.Pattern);if(s.Items==null||s.Items.Length==0)b.Append(t+" | "+pat+" | (nenhum processo correspondente) | - | - | - | - | - | - | - | - | "+N(s.SystemCpu)+" | "+Clean(s.Error)+Environment.NewLine);else foreach(ProcItem p in s.Items)b.Append(t+" | "+pat+" | "+Clean(p.Name)+" | "+p.Id+" | "+N(p.Cpu)+" | "+N(p.Working/1048576.0)+" | "+N(p.Private/1048576.0)+" | "+p.Threads+" | "+p.Handles+" | "+N(p.ReadRate/1048576.0)+" | "+N(p.WriteRate/1048576.0)+" | "+N(s.SystemCpu)+" | "+Clean(s.Error)+Environment.NewLine);byte[] a=new UTF8Encoding(false).GetBytes(b.ToString());lock(fileGate){using(FileStream f=new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.ReadWrite,4096,FileOptions.WriteThrough)){f.Write(a,0,a.Length);f.Flush(true);}}}
 }
+public sealed class SystemRankItem {
+ public string Name {get;set;} public int Id {get;set;} public double Cpu {get;set;} public long Working {get;set;}
+}
+public sealed class SystemRankSnapshot {
+ public DateTime At {get;set;} public bool HasSystemCpu {get;set;} public double SystemCpu {get;set;}
+ public double MemoryPct {get;set;} public SystemRankItem[] CpuTop {get;set;} public SystemRankItem[] RamTop {get;set;}
+}
+public static class SystemRanker {
+ [StructLayout(LayoutKind.Sequential)] struct FT { public uint Lo,Hi; public ulong Value {get{return ((ulong)Hi<<32)|Lo;}} }
+ [StructLayout(LayoutKind.Sequential)] class MEM {
+  public uint Length=(uint)Marshal.SizeOf(typeof(MEM)),Load;
+  public ulong Total,Avail,Page,PageAvail,Virtual,VirtualAvail,Extended;
+ }
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetSystemTimes(out FT idle,out FT kernel,out FT user);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool GlobalMemoryStatusEx([In,Out] MEM mem);
+ sealed class Previous { public long Cpu,Start,Stamp; }
+ static readonly object gate=new object();
+ static Dictionary<int,Previous> previous=new Dictionary<int,Previous>();
+ static System.Threading.Timer timer; static SystemRankSnapshot latest; static int generation,busy;
+ static ulong idlePrevious,totalPrevious; static bool systemReady;
+ public static void Start() {
+  lock(gate) {
+   if(timer!=null)return;
+   previous=new Dictionary<int,Previous>();latest=null;systemReady=false;
+   int current=++generation;timer=new System.Threading.Timer(Tick,current,0,2000);
+  }
+ }
+ public static void Stop() {
+  System.Threading.Timer old;
+  lock(gate){++generation;old=timer;timer=null;}
+  if(old!=null)old.Dispose();
+ }
+ public static SystemRankSnapshot Latest() { lock(gate)return latest; }
+ static SystemRankItem[] Top(List<SystemRankItem> items, bool cpu) {
+  var sorted=new List<SystemRankItem>(items);
+  sorted.Sort(delegate(SystemRankItem a,SystemRankItem b) {
+   int cmp=cpu ? b.Cpu.CompareTo(a.Cpu) : b.Working.CompareTo(a.Working);
+   return cmp!=0 ? cmp : a.Id.CompareTo(b.Id);
+  });
+  var result=new List<SystemRankItem>();
+  foreach(var item in sorted) {
+   if(cpu ? item.Cpu<=0 : item.Working<=0)continue;
+   result.Add(item);if(result.Count==5)break;
+  }
+  return result.ToArray();
+ }
+ static void Tick(object state) {
+  if(Interlocked.Exchange(ref busy,1)!=0)return;
+  try {
+   int current=(int)state;
+   Dictionary<int,Previous> prior; ulong oldIdle,oldTotal;bool ready;
+   lock(gate) {
+    if(current!=generation)return;
+    prior=previous;oldIdle=idlePrevious;oldTotal=totalPrevious;ready=systemReady;
+   }
+   DateTime at=DateTime.Now;FT idle,kernel,user;bool gotSystem=GetSystemTimes(out idle,out kernel,out user);
+   ulong total=gotSystem ? kernel.Value+user.Value : 0;
+   double systemCpu=0;bool cpuReady=false;
+   if(gotSystem && ready && total>oldTotal && idle.Value>=oldIdle) {
+    ulong delta=total-oldTotal, idleDelta=idle.Value-oldIdle;
+    systemCpu=Math.Max(0,Math.Min(100,100.0*(1-(double)idleDelta/delta)));cpuReady=true;
+   }
+   MEM mem=new MEM();bool gotMemory=GlobalMemoryStatusEx(mem);
+   var next=new Dictionary<int,Previous>();var items=new List<SystemRankItem>();
+   foreach(Process process in Process.GetProcesses()) {
+    try {
+     int id=process.Id;string name=process.ProcessName;long working=0;double cpu=0;
+     try{working=process.WorkingSet64;}catch{}
+     try {
+      long cpuTicks=process.TotalProcessorTime.Ticks;
+      long start=0;try{start=process.StartTime.ToUniversalTime().Ticks;}catch{}
+      long stamp=Stopwatch.GetTimestamp();Previous old;
+      if(prior.TryGetValue(id,out old) && old.Start==start && cpuTicks>=old.Cpu && stamp>old.Stamp) {
+       double seconds=(stamp-old.Stamp)/(double)Stopwatch.Frequency;
+       cpu=Math.Max(0,Math.Min(100,100.0*(cpuTicks-old.Cpu)/TimeSpan.TicksPerSecond/seconds/Environment.ProcessorCount));
+      }
+      next[id]=new Previous{Cpu=cpuTicks,Start=start,Stamp=stamp};
+     }catch{}
+     if(working>0 || cpu>0)items.Add(new SystemRankItem{Name=name,Id=id,Cpu=cpu,Working=working});
+    }catch{}finally{process.Dispose();}
+   }
+   var snapshot=new SystemRankSnapshot{At=at,HasSystemCpu=cpuReady,SystemCpu=systemCpu,
+    MemoryPct=gotMemory ? (double)mem.Load : -1.0,CpuTop=Top(items,true),RamTop=Top(items,false)};
+   lock(gate) {
+    if(current!=generation)return;
+    previous=next;idlePrevious=idle.Value;totalPrevious=total;systemReady=gotSystem;latest=snapshot;
+   }
+  }catch{}finally{Interlocked.Exchange(ref busy,0);}
+ }
+}
 "@
 Add-Type -TypeDefinition $nativeCode -Language CSharp -ErrorAction Stop
 [MonitorCore]::SetTaskbarIdentity()
@@ -82,7 +172,7 @@ function Update-Sample($s) {
     }else{
         $script:RecordCpu.Text='—';$script:RecordRam.Text='—'
     }
-    $script:NowLine.Text=[string]::Format($culture,'CPU do PC: {0:N1}%',$s.SystemCpu)
+    $script:NowLine.Text=[string]::Format($culture,'CPU geral do PC: {0:N1}%',$s.SystemCpu)
     $metrics = @{ CPU=[double]$s.Cpu; Working=[double]($s.Working/1MB); Private=[double]($s.Private/1MB); Threads=[double]$s.Threads; Handles=[double]$s.Handles; Read=[double]($s.ReadRate/1MB); Write=[double]($s.WriteRate/1MB) }
     foreach($key in $metrics.Keys){if($metrics[$key] -gt $script:Peaks[$key].V){$script:Peaks[$key].V=$metrics[$key];$script:Peaks[$key].T=$t}}
     $privateMb=$s.Private/1MB;if($privateMb -ge 2048){if($null -eq $script:PrivateSince){$script:PrivateSince=$t};$d=$t-$script:PrivateSince;if($d -gt $script:PrivateLongest){$script:PrivateLongest=$d}}else{$script:PrivateSince=$null}
@@ -110,7 +200,6 @@ function Update-Sample($s) {
       @{Name='Memória privada >=2048 MB';Active=($privateMb -ge 2048);Value=[double]$privateMb;Unit='MB'},
       @{Name='RAM do grupo >=80%';Active=($s.WorkingPct -ge 80);Value=[double]$s.WorkingPct;Unit='% da RAM'},
       @{Name='Threads >=1000';Active=($s.Threads -ge 1000);Value=[double]$s.Threads;Unit='threads'},
-      @{Name='Handles >=5000';Active=($s.Handles -ge 5000);Value=[double]$s.Handles;Unit='handles'},
       @{Name='Leitura/escrita >=100 MB/s';Active=((($s.ReadRate+$s.WriteRate)/1MB) -ge 100);Value=[double](($s.ReadRate+$s.WriteRate)/1MB);Unit='MB/s'}
     )
     foreach($check in $checks){
@@ -118,6 +207,9 @@ function Update-Sample($s) {
       if($check.Active -and -not $script:Alerts.ContainsKey($key)){
         $script:Alerts[$key]=@{Start=$t;Maximum=$value;PeakAt=$t;Unit=$check.Unit}
         Log ("PICO INICIADO: {0}; passou do limite às {1}; valor inicial {2:N1} {3}" -f $key,$t.ToString('dd/MM/yyyy HH:mm:ss.fff'),$value,$check.Unit)
+        if($key -in @('CPU do grupo >=80%','RAM do grupo >=80%','Memória privada >=2048 MB')){
+            Log ("CONSUMIDORES DA MÁQUINA: "+(Get-MachineConsumersText ([SystemRanker]::Latest())))
+        }
       }elseif($check.Active){
         if($value -gt $script:Alerts[$key].Maximum){$script:Alerts[$key].Maximum=$value;$script:Alerts[$key].PeakAt=$t}
       }elseif($script:Alerts.ContainsKey($key)){
@@ -158,7 +250,7 @@ function Add-SummaryCell([string]$value,[int]$column,[int]$row){
     if($row -eq 0 -or $column -eq 1){$cell.Font=New-Object System.Drawing.Font('Segoe UI',9,[System.Drawing.FontStyle]::Bold)}
     $summary.Controls.Add($cell,$column,$row);return $cell
 }
-[void](Add-SummaryCell 'Indicador' 0 0);[void](Add-SummaryCell 'Processos' 1 0);[void](Add-SummaryCell 'CPU grupo' 2 0);[void](Add-SummaryCell 'RAM do grupo' 3 0);[void](Add-SummaryCell 'Horário do recorde' 4 0)
+[void](Add-SummaryCell 'Indicador' 0 0);[void](Add-SummaryCell 'Processos' 1 0);[void](Add-SummaryCell 'CPU monitorada' 2 0);[void](Add-SummaryCell 'RAM monitorada' 3 0);[void](Add-SummaryCell 'Horário do recorde' 4 0)
 [void](Add-SummaryCell 'Abertos agora' 0 1);$script:OpenValue=Add-SummaryCell '—' 1 1;$script:OpenCpu=Add-SummaryCell '—' 2 1;$script:OpenRam=Add-SummaryCell '—' 3 1;[void](Add-SummaryCell '—' 4 1)
 [void](Add-SummaryCell 'Recorde simultâneo' 0 2);$script:RecordValue=Add-SummaryCell '—' 1 2;$script:RecordCpu=Add-SummaryCell '—' 2 2;$script:RecordRam=Add-SummaryCell '—' 3 2;$script:RecordTime=Add-SummaryCell '—' 4 2
 $form.Controls.Add($summary)
@@ -177,7 +269,115 @@ $script:LogBox=New-Object System.Windows.Forms.TextBox;$script:LogBox.Location=N
 $script:StartButton=New-Object System.Windows.Forms.Button;$script:StartButton.Text='Iniciar monitoramento';$script:StartButton.Font=New-Object System.Drawing.Font('Segoe UI',9,[System.Drawing.FontStyle]::Bold);$script:StartButton.BackColor=[System.Drawing.Color]::FromArgb(232,245,236);$script:StartButton.Location=New-Object System.Drawing.Point(24,858);$script:StartButton.Size=New-Object System.Drawing.Size(220,36);$form.Controls.Add($script:StartButton)
 $script:StopButton=New-Object System.Windows.Forms.Button;$script:StopButton.Text='Pausar monitoramento';$script:StopButton.Font=New-Object System.Drawing.Font('Segoe UI',9,[System.Drawing.FontStyle]::Bold);$script:StopButton.Location=New-Object System.Drawing.Point(254,858);$script:StopButton.Size=New-Object System.Drawing.Size(220,36);$script:StopButton.Enabled=$false;$form.Controls.Add($script:StopButton)
 $open=New-Object System.Windows.Forms.Button;$open.Text='Abrir histórico TXT';$open.Font=New-Object System.Drawing.Font('Segoe UI',9,[System.Drawing.FontStyle]::Bold);$open.Location=New-Object System.Drawing.Point(484,858);$open.Size=New-Object System.Drawing.Size(220,36);$form.Controls.Add($open)
-$footer=New-Object System.Windows.Forms.Label;$footer.Text='Coleta 500 ms | Alertas: CPU 80%, privada 2048 MB, threads 1000, handles 5000, I/O 100 MB/s | by Thiago Endrigo';$footer.ForeColor=[System.Drawing.Color]::FromArgb(125,134,148);$footer.Font=New-Object System.Drawing.Font('Segoe UI',8);$footer.TextAlign='MiddleRight';$form.Controls.Add($footer)
+$footer=New-Object System.Windows.Forms.Label;$footer.Text='Coleta 500 ms | Alertas: CPU 80%, privada 2048 MB, threads 1000, I/O 100 MB/s | by Thiago Endrigo';$footer.ForeColor=[System.Drawing.Color]::FromArgb(125,134,148);$footer.Font=New-Object System.Drawing.Font('Segoe UI',8);$footer.TextAlign='MiddleRight';$form.Controls.Add($footer)
+
+$script:MachineForm=$null;$script:MachineWindowTicks=0;$script:MachineLastTicks=0
+$script:MachineHighSince=@{};$script:MachineAlerts=@{}
+$machineButton=New-Object System.Windows.Forms.Button
+$machineButton.Size=New-Object System.Drawing.Size(165,25)
+$machineButton.Text='Consumo da máquina';$machineButton.FlatStyle='Flat'
+$form.Controls.Add($machineButton)
+
+function Get-MachineConsumersText($snapshot){
+    if($null -eq $snapshot){return 'consumo da máquina indisponível'}
+    $culture=[Globalization.CultureInfo]::GetCultureInfo('pt-BR')
+    $cpu=@(foreach($item in $snapshot.CpuTop){[string]::Format($culture,'{0} (PID {1}, {2:N1}%)',$item.Name,$item.Id,$item.Cpu)}) -join ', '
+    $ram=@(foreach($item in $snapshot.RamTop){[string]::Format($culture,'{0} (PID {1}, {2:N0} MB)',$item.Name,$item.Id,($item.Working/1MB))}) -join ', '
+    if(-not $cpu){$cpu='indisponível'};if(-not $ram){$ram='indisponível'}
+    return "CPU [ $cpu ] | RAM [ $ram ]"
+}
+function Set-MachineRankList($list,$items,[bool]$cpu){
+    $culture=[Globalization.CultureInfo]::GetCultureInfo('pt-BR')
+    $list.BeginUpdate()
+    try{
+        $list.Items.Clear()
+        foreach($item in $items){
+            $row=New-Object System.Windows.Forms.ListViewItem($item.Name)
+            [void]$row.SubItems.Add([string]$item.Id)
+            $value=if($cpu){[string]::Format($culture,'{0:N1}%',$item.Cpu)}else{[string]::Format($culture,'{0:N0} MB',($item.Working/1MB))}
+            [void]$row.SubItems.Add($value);[void]$list.Items.Add($row)
+        }
+    }finally{$list.EndUpdate()}
+}
+function Update-MachineWindow($snapshot){
+    if($null -eq $script:MachineForm -or $script:MachineForm.IsDisposed -or
+       $script:MachineForm.WindowState -eq [System.Windows.Forms.FormWindowState]::Minimized -or
+       $snapshot.At.Ticks -eq $script:MachineWindowTicks){return}
+    $script:MachineWindowTicks=$snapshot.At.Ticks
+    Set-MachineRankList $script:MachineCpuList $snapshot.CpuTop $true
+    Set-MachineRankList $script:MachineRamList $snapshot.RamTop $false
+    $culture=[Globalization.CultureInfo]::GetCultureInfo('pt-BR')
+    $cpu=if($snapshot.HasSystemCpu){[string]::Format($culture,'{0:N1}%',$snapshot.SystemCpu)}else{'aguardando amostra'}
+    $ram=if($snapshot.MemoryPct -ge 0){[string]::Format($culture,'{0:N0}%',$snapshot.MemoryPct)}else{'indisponível'}
+    $script:MachineStatus.Text="CPU geral do PC: $cpu   |   RAM física em uso: $ram   |   Atualizado às $($snapshot.At.ToString('HH:mm:ss'))"
+}
+function Open-MachineWindow{
+    if($null -ne $script:MachineForm -and -not $script:MachineForm.IsDisposed){
+        if($script:MachineForm.WindowState -eq [System.Windows.Forms.FormWindowState]::Minimized){$script:MachineForm.WindowState=[System.Windows.Forms.FormWindowState]::Normal}
+        $script:MachineForm.Activate();return
+    }
+    $window=New-Object System.Windows.Forms.Form
+    $window.Text='Consumo da máquina';$window.Size=New-Object System.Drawing.Size(930,365)
+    $window.MinimumSize=New-Object System.Drawing.Size(760,320);$window.StartPosition='CenterParent'
+    $window.Font=New-Object System.Drawing.Font('Segoe UI',9)
+    $window.BackColor=[System.Drawing.Color]::FromArgb(246,248,251)
+    $script:MachineStatus=New-Object System.Windows.Forms.Label
+    $script:MachineStatus.Dock='Top';$script:MachineStatus.Height=34;$script:MachineStatus.Padding=New-Object System.Windows.Forms.Padding(10,0,0,0)
+    $script:MachineStatus.TextAlign='MiddleLeft';$script:MachineStatus.Text='Aguardando coleta da máquina'
+    $window.Controls.Add($script:MachineStatus)
+    $note=New-Object System.Windows.Forms.Label;$note.Dock='Bottom';$note.Height=28;$note.Padding=New-Object System.Windows.Forms.Padding(10,0,0,0)
+    $note.Text='Atualização a cada 2 segundos. RAM é o conjunto de trabalho de cada processo.';$note.TextAlign='MiddleLeft';$window.Controls.Add($note)
+    $panels=New-Object System.Windows.Forms.TableLayoutPanel
+    $panels.Dock='Fill';$panels.Padding=New-Object System.Windows.Forms.Padding(8)
+    $panels.ColumnCount=2;$panels.RowCount=1
+    foreach($pct in @(50,50)){$style=New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent,$pct);[void]$panels.ColumnStyles.Add($style)}
+    foreach($kind in @('CPU','RAM')){
+        $group=New-Object System.Windows.Forms.GroupBox;$group.Dock='Fill';$group.Text=if($kind -eq 'CPU'){'Top 5 por CPU'}else{'Top 5 por RAM'}
+        $list=New-Object System.Windows.Forms.ListView;$list.Dock='Fill';$list.View='Details';$list.FullRowSelect=$true;$list.HideSelection=$false
+        [void]$list.Columns.Add('Processo',180);[void]$list.Columns.Add('PID',65)
+        if($kind -eq 'CPU'){[void]$list.Columns.Add('CPU %',85);$script:MachineCpuList=$list}
+        else{[void]$list.Columns.Add('RAM MB',95);$script:MachineRamList=$list}
+        $group.Controls.Add($list);$column=if($kind -eq 'CPU'){0}else{1}
+        $panels.Controls.Add($group,$column,0)
+    }
+    $window.Controls.Add($panels);$panels.BringToFront()
+    $script:MachineForm=$window;$script:MachineWindowTicks=0
+    $window.Add_FormClosed({$script:MachineForm=$null;$script:MachineWindowTicks=0})
+    $window.Show($form)
+    $snapshot=[SystemRanker]::Latest()
+    if($null -ne $snapshot){Update-MachineWindow $snapshot}
+}
+function Update-MachineMonitor{
+    $snapshot=[SystemRanker]::Latest()
+    if($null -eq $snapshot){return}
+    Update-MachineWindow $snapshot
+    if($snapshot.At.Ticks -eq $script:MachineLastTicks){return}
+    $script:MachineLastTicks=$snapshot.At.Ticks
+    $checks=@(
+        @{Name='CPU geral do PC >=90%';High=($snapshot.HasSystemCpu -and $snapshot.SystemCpu -ge 90)},
+        @{Name='RAM física do PC >=85%';High=($snapshot.MemoryPct -ge 85)}
+    )
+    foreach($check in $checks){
+        $key=$check.Name
+        if($check.High){
+            if(-not $script:MachineHighSince.ContainsKey($key)){$script:MachineHighSince[$key]=$snapshot.At}
+            if(-not $script:MachineAlerts.ContainsKey($key) -and ($snapshot.At-$script:MachineHighSince[$key]).TotalSeconds -ge 10){
+                $script:MachineAlerts[$key]=$true
+                Log ("ALERTA DA MÁQUINA: {0} por 10 s; {1}" -f $key,(Get-MachineConsumersText $snapshot))
+            }
+        }else{
+            $script:MachineHighSince.Remove($key)
+            if($script:MachineAlerts.ContainsKey($key)){
+                $script:MachineAlerts.Remove($key)
+                Log ("ALERTA DA MÁQUINA FINALIZADO: {0}" -f $key)
+            }
+        }
+    }
+}
+$machineButton.Add_Click({Open-MachineWindow})
+$script:MachineTimer=New-Object System.Windows.Forms.Timer
+$script:MachineTimer.Interval=1000
+$script:MachineTimer.Add_Tick({Update-MachineMonitor})
 
 $script:Graph=New-Object System.Collections.ArrayList
 $script:GraphsVisible=$area.Height -ge 780
@@ -199,7 +399,8 @@ function Layout {
     $script:CpuChart.Left=24;$script:CpuChart.Top=298;$script:CpuChart.Width=$half;$script:CpuChart.Height=92
     $script:MemChart.Left=$memTitle.Left;$script:MemChart.Top=298;$script:MemChart.Width=$half;$script:MemChart.Height=92
     $sectionTop=if($script:GraphsVisible){400}else{276}
-    $sessionTitle.Top=$sectionTop;$sessionTitle.Width=$inner-150
+    $sessionTitle.Top=$sectionTop;$sessionTitle.Width=$inner-325
+    $machineButton.Left=$w-337;$machineButton.Top=$sectionTop-3
     $toggle.Left=$w-164;$toggle.Top=$sectionTop-3
     $toggle.Text=if($script:GraphsVisible){'Ocultar gráficos'}else{'Mostrar gráficos'}
     $script:SessionGrid.Top=$sectionTop+29;$script:SessionGrid.Width=$inner
@@ -233,10 +434,11 @@ $script:StartButton.Add_Click({$p=$script:PatternBox.Text.Trim();if([string]::Is
 $script:StopButton.Add_Click({Finish-Alerts 'pausa solicitada' (Get-Date);$script:Monitoring=$false;$script:UiTimer.Stop();[MonitorCore]::Stop();$script:PatternBox.Enabled=$true;$script:StartButton.Enabled=$true;$script:StopButton.Enabled=$false;$script:PrivateSince=$null;$script:KillCpuSince=$null;$script:KillMemSince=$null;Log 'PAUSA; edite o padrao e inicie para continuar.'})
 $open.Add_Click({if(Test-Path $script:History){Start-Process notepad.exe -ArgumentList ('"'+$script:History+'"')}else{[System.Windows.Forms.MessageBox]::Show('Inicie a coleta para criar o histórico TXT.','Monitora Processo')|Out-Null}})
 $form.Add_Shown({
+    [SystemRanker]::Start();$script:MachineTimer.Start()
     if('UpdateCleanup' -as [type]){[UpdateCleanup]::Complete()}
     Log 'Pronto. O histórico TXT é atualizado e descarregado em disco a cada amostra de 500 ms.'
 })
-$form.Add_FormClosed({$script:UiTimer.Stop();[MonitorCore]::Stop()})
+$form.Add_FormClosed({$script:MachineTimer.Stop();[SystemRanker]::Stop();$script:UiTimer.Stop();[MonitorCore]::Stop()})
 [void]$form.ShowDialog()
 
 
