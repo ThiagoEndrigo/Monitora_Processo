@@ -49,7 +49,7 @@ Add-Type -TypeDefinition $nativeCode -Language CSharp -ErrorAction Stop
 
 $script:Base=if($env:MONITOR_GOURMET_BASE){$env:MONITOR_GOURMET_BASE}else{$PSScriptRoot};$script:Pattern='GourmetSPW*';$script:Applied=$null;$script:LogPath=Join-Path $script:Base 'Monitor_GourmetSPW.log';$script:History=Join-Path $script:Base ('Monitor_History_{0}.txt' -f (Get-Date -Format yyyyMMdd))
 $script:Monitoring=$false;$script:Stopped=$false;$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null};$script:Alerts=@{};$script:Rows=New-Object System.Collections.ArrayList;$script:LastTicks=0;$script:LastError=$null
-$script:Peaks=@{CPU=@{V=0;T=$null};Working=@{V=0;T=$null};Private=@{V=0;T=$null};Threads=@{V=0;T=$null};Handles=@{V=0;T=$null};Read=@{V=0;T=$null};Write=@{V=0;T=$null}};$script:CpuSince=$null;$script:CpuLongest=[TimeSpan]::Zero;$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:KillCpuSince=$null;$script:KillMemSince=$null
+$script:Peaks=@{CPU=@{V=0;T=$null};Working=@{V=0;T=$null};Private=@{V=0;T=$null};Threads=@{V=0;T=$null};Handles=@{V=0;T=$null};Read=@{V=0;T=$null};Write=@{V=0;T=$null}};$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:KillCpuSince=$null;$script:KillMemSince=$null
 function Log([string]$m) {
     $m = $m -replace '[\r\n]+',' '
     $line = (Get-Date -Format 'dd/MM/yyyy HH:mm:ss.fff') + ' | ' + $m
@@ -60,7 +60,7 @@ function Log([string]$m) {
 }
 function Dur([TimeSpan]$d){'{0:00}:{1:00}:{2:00}' -f [Math]::Floor($d.TotalHours),$d.Minutes,$d.Seconds}
 function Finish-Alerts([string]$reason,[datetime]$at){foreach($key in @($script:Alerts.Keys)){$peak=$script:Alerts[$key];Log ("PICO FINALIZADO ({0}): {1}; máximo {2:N1} {3} às {4}; começou às {5}; duração {6}" -f $reason,$key,$peak.Maximum,$peak.Unit,$peak.PeakAt.ToString('dd/MM/yyyy HH:mm:ss.fff'),$peak.Start.ToString('dd/MM/yyyy HH:mm:ss.fff'),(Dur ($at-$peak.Start)));$script:Alerts.Remove($key)}}
-function Clear-Stats{$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:CpuSince=$null;$script:CpuLongest=[TimeSpan]::Zero;$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{}}
+function Clear-Stats{$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{}}
 function Update-Sample($s) {
     $t = $s.At
     $openCount=[int]$s.Items.Count
@@ -76,13 +76,12 @@ function Update-Sample($s) {
     $script:NowLine.Text=('CPU do grupo: {0:N1}%   |   CPU do PC: {1:N1}%   |   RAM: {2:N0} MB ({3:N1}%)' -f $s.Cpu,$s.SystemCpu,($s.Working/1MB),$s.WorkingPct)
     $metrics = @{ CPU=[double]$s.Cpu; Working=[double]($s.Working/1MB); Private=[double]($s.Private/1MB); Threads=[double]$s.Threads; Handles=[double]$s.Handles; Read=[double]($s.ReadRate/1MB); Write=[double]($s.WriteRate/1MB) }
     foreach($key in $metrics.Keys){if($metrics[$key] -gt $script:Peaks[$key].V){$script:Peaks[$key].V=$metrics[$key];$script:Peaks[$key].T=$t}}
-    if($s.Cpu -ge 80){if($null -eq $script:CpuSince){$script:CpuSince=$t};$d=$t-$script:CpuSince;if($d -gt $script:CpuLongest){$script:CpuLongest=$d}}else{$script:CpuSince=$null}
     $privateMb=$s.Private/1MB;if($privateMb -ge 2048){if($null -eq $script:PrivateSince){$script:PrivateSince=$t};$d=$t-$script:PrivateSince;if($d -gt $script:PrivateLongest){$script:PrivateLongest=$d}}else{$script:PrivateSince=$null}
     $cpuAt=if($script:Peaks.CPU.T){$script:Peaks.CPU.T.ToString('dd/MM/yyyy HH:mm:ss.fff')}else{'--'}
     $wsAt=if($script:Peaks.Working.T){$script:Peaks.Working.T.ToString('dd/MM/yyyy HH:mm:ss.fff')}else{'--'}
     $privateAt=if($script:Peaks.Private.T){$script:Peaks.Private.T.ToString('dd/MM/yyyy HH:mm:ss.fff')}else{'--'}
     $script:PeakLine1.Text=('PICO MÁXIMO DA SESSÃO | CPU do grupo: {0:N1}% às {1} | RAM em uso: {2:N0} MB às {3}' -f $script:Peaks.CPU.V,$cpuAt,$script:Peaks.Working.V,$wsAt)
-    $script:PeakLine2.Text=('Pico de memória privada: {0:N0} MB às {1} | Maior duração CPU >=80%: {2}' -f $script:Peaks.Private.V,$privateAt,(Dur $script:CpuLongest))
+    $script:PeakLine2.Text=('Pico de memória privada: {0:N0} MB às {1}' -f $script:Peaks.Private.V,$privateAt)
     $wsAt=if($script:Peaks.Working.T){$script:Peaks.Working.T.ToString('HH:mm:ss.fff')}else{'--'}
     $active=@{}
     foreach($p in $s.Items){
@@ -221,8 +220,8 @@ $script:MemChart.Add_Paint({param($sender,$e)$g=$e.Graphics;$g.SmoothingMode=[Sy
 
 $script:UiTimer=New-Object System.Windows.Forms.Timer;$script:UiTimer.Interval=100
 $script:UiTimer.Add_Tick({if(-not $script:Monitoring){return};$s=[MonitorCore]::Latest();if($null -eq $s -or $s.At.Ticks -le $script:LastTicks){return};$script:LastTicks=$s.At.Ticks;if($s.Error){if($s.Error -ne $script:LastError){Log ('ERRO: '+$s.Error);$script:LastError=$s.Error};$script:StatusLabel.Text='Erro na coleta/gravacao; veja o log';return};$script:LastError=$null;Update-Sample $s})
-$script:StartButton.Add_Click({$p=$script:PatternBox.Text.Trim();if([string]::IsNullOrWhiteSpace($p) -or $p -match '^\*+$'){[System.Windows.Forms.MessageBox]::Show('Informe um padrao especifico, como GourmetSPW*','Monitora Processo')|Out-Null;return};if($p -ne $script:Applied){$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:CpuSince=$null;$script:CpuLongest=[TimeSpan]::Zero;$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{};$script:Applied=$p;Log ('PADRAO '+$p+'; painel reiniciado; histórico anterior mantido.')};$script:Pattern=$p;$script:History=Join-Path $script:Base ('Monitor_History_{0}.txt' -f (Get-Date -Format yyyyMMdd));$script:PatternBox.Enabled=$false;$script:Monitoring=$true;$script:Stopped=$false;$script:CpuSince=$null;$script:PrivateSince=$null;$script:KillCpuSince=$null;$script:KillMemSince=$null;$script:LastTicks=0;$script:LastError=$null;[MonitorCore]::Start($p,$script:History);$script:UiTimer.Start();$script:StartButton.Enabled=$false;$script:StopButton.Enabled=$true;Log ('INICIO coleta 500 ms: '+$p)})
-$script:StopButton.Add_Click({Finish-Alerts 'pausa solicitada' (Get-Date);$script:Monitoring=$false;$script:UiTimer.Stop();[MonitorCore]::Stop();$script:PatternBox.Enabled=$true;$script:StartButton.Enabled=$true;$script:StopButton.Enabled=$false;$script:CpuSince=$null;$script:PrivateSince=$null;$script:KillCpuSince=$null;$script:KillMemSince=$null;Log 'PAUSA; edite o padrao e inicie para continuar.'})
+$script:StartButton.Add_Click({$p=$script:PatternBox.Text.Trim();if([string]::IsNullOrWhiteSpace($p) -or $p -match '^\*+$'){[System.Windows.Forms.MessageBox]::Show('Informe um padrao especifico, como GourmetSPW*','Monitora Processo')|Out-Null;return};if($p -ne $script:Applied){$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{};$script:Applied=$p;Log ('PADRAO '+$p+'; painel reiniciado; histórico anterior mantido.')};$script:Pattern=$p;$script:History=Join-Path $script:Base ('Monitor_History_{0}.txt' -f (Get-Date -Format yyyyMMdd));$script:PatternBox.Enabled=$false;$script:Monitoring=$true;$script:Stopped=$false;$script:PrivateSince=$null;$script:KillCpuSince=$null;$script:KillMemSince=$null;$script:LastTicks=0;$script:LastError=$null;[MonitorCore]::Start($p,$script:History);$script:UiTimer.Start();$script:StartButton.Enabled=$false;$script:StopButton.Enabled=$true;Log ('INICIO coleta 500 ms: '+$p)})
+$script:StopButton.Add_Click({Finish-Alerts 'pausa solicitada' (Get-Date);$script:Monitoring=$false;$script:UiTimer.Stop();[MonitorCore]::Stop();$script:PatternBox.Enabled=$true;$script:StartButton.Enabled=$true;$script:StopButton.Enabled=$false;$script:PrivateSince=$null;$script:KillCpuSince=$null;$script:KillMemSince=$null;Log 'PAUSA; edite o padrao e inicie para continuar.'})
 $open.Add_Click({if(Test-Path $script:History){Start-Process notepad.exe -ArgumentList ('"'+$script:History+'"')}else{[System.Windows.Forms.MessageBox]::Show('Inicie a coleta para criar o histórico TXT.','Monitora Processo')|Out-Null}})
 $form.Add_Shown({
     if('UpdateCleanup' -as [type]){[UpdateCleanup]::Complete()}
