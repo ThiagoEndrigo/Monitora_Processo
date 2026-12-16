@@ -151,6 +151,22 @@ function Log([string]$m) {
 function Dur([TimeSpan]$d){'{0:00}:{1:00}:{2:00}' -f [Math]::Floor($d.TotalHours),$d.Minutes,$d.Seconds}
 function Finish-Alerts([string]$reason,[datetime]$at){foreach($key in @($script:Alerts.Keys)){$peak=$script:Alerts[$key];Log ("PICO FINALIZADO ({0}): {1}; máximo {2:N1} {3} às {4}; começou às {5}; duração {6}" -f $reason,$key,$peak.Maximum,$peak.Unit,$peak.PeakAt.ToString('dd/MM/yyyy HH:mm:ss.fff'),$peak.Start.ToString('dd/MM/yyyy HH:mm:ss.fff'),(Dur ($at-$peak.Start)));$script:Alerts.Remove($key)}}
 function Clear-Stats{$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null;Cpu=0;Working=0;WorkingPct=0};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{}}
+function Set-SessionRowVisibility($row){
+    $mode=$script:SessionFilter.SelectedItem
+    $state=[string]$row.Cells['State'].Value
+    $show=($mode -eq 'Ambos' -or ($mode -eq 'Abertos' -and $state -eq 'ABERTO') -or ($mode -eq 'Fechados' -and $state -eq 'FECHADO'))
+    if($row.Visible -eq $show){return}
+    $grid=$script:SessionGrid
+    if(-not $show -and $grid.CurrentCell -and $grid.CurrentCell.OwningRow -eq $row){$grid.CurrentCell=$null}
+    $row.Visible=$show
+}
+function Apply-SessionFilter{
+    $grid=$script:SessionGrid
+    $grid.SuspendLayout()
+    try{
+        for($i=0;$i -lt $grid.Rows.Count;$i++){Set-SessionRowVisibility $grid.Rows[$i]}
+    }finally{$grid.ResumeLayout()}
+}
 function Update-Sample($s) {
     $t = $s.At
     $openCount=[int]$s.Items.Count
@@ -187,12 +203,12 @@ function Update-Sample($s) {
         $id=[string]$p.Id;$active[$id]=$true;$session=$script:Sessions[$id]
         if(-not $session -or $session.Closed){
             $ix=$script:SessionGrid.Rows.Add($p.Name,$p.Id,$p.Started.ToString('dd/MM/yyyy HH:mm:ss'),'-','00:00:00','0','0','ABERTO')
-            $row=$script:SessionGrid.Rows[$ix];$row.Cells['State'].Style.ForeColor=[System.Drawing.Color]::ForestGreen;$session=@{Name=$p.Name;Id=$p.Id;Started=$p.Started;Closed=$false;Row=$row};$script:Sessions[$id]=$session
+            $row=$script:SessionGrid.Rows[$ix];$row.Cells['State'].Style.ForeColor=[System.Drawing.Color]::ForestGreen;$session=@{Name=$p.Name;Id=$p.Id;Started=$p.Started;Closed=$false;Row=$row};$script:Sessions[$id]=$session;Set-SessionRowVisibility $row
             Log ("PROCESSO ABERTO: {0}; PID {1}; {2}" -f $p.Name,$p.Id,$p.Started.ToString('dd/MM/yyyy HH:mm:ss.fff'))
         }
         $r=$session.Row;$r.Cells['CPU'].Value=('{0:N1}' -f $p.Cpu);$r.Cells['WS'].Value=('{0:N0}' -f ($p.Working/1MB));$r.Cells['Dur'].Value=Dur ($t-$session.Started)
     }
-    foreach($id in @($script:Sessions.Keys)){$x=$script:Sessions[$id];if(-not $x.Closed -and -not $active.ContainsKey([string]$id)){$x.Closed=$true;$x.Row.Cells['Closed'].Value=$t.ToString('dd/MM/yyyy HH:mm:ss');$x.Row.Cells['Dur'].Value=Dur ($t-$x.Started);$x.Row.Cells['State'].Value='FECHADO';$x.Row.Cells['State'].Style.ForeColor=[System.Drawing.Color]::DimGray;Log ("PROCESSO FECHADO: {0}; PID {1}; duração {2}" -f $x.Name,$x.Id,(Dur ($t-$x.Started)))}}
+    foreach($id in @($script:Sessions.Keys)){$x=$script:Sessions[$id];if(-not $x.Closed -and -not $active.ContainsKey([string]$id)){$x.Closed=$true;$x.Row.Cells['Closed'].Value=$t.ToString('dd/MM/yyyy HH:mm:ss');$x.Row.Cells['Dur'].Value=Dur ($t-$x.Started);$x.Row.Cells['State'].Value='FECHADO';$x.Row.Cells['State'].Style.ForeColor=[System.Drawing.Color]::DimGray;Set-SessionRowVisibility $x.Row;Log ("PROCESSO FECHADO: {0}; PID {1}; duração {2}" -f $x.Name,$x.Id,(Dur ($t-$x.Started)))}}
     $script:SessionGrid.Sort($script:SessionGrid.Columns['Opened'],[System.ComponentModel.ListSortDirection]::Descending)
     [void]$script:Graph.Add([pscustomobject]@{At=$t;Cpu=$s.Cpu;Private=($s.Private/1MB)});while($script:Graph.Count -gt 240){$script:Graph.RemoveAt(0)};$script:CpuChart.Invalidate();$script:MemChart.Invalidate()
     $checks=@(
@@ -273,6 +289,14 @@ $footer=New-Object System.Windows.Forms.Label;$footer.Text='Coleta 500 ms | Aler
 
 $script:MachineForm=$null;$script:MachineWindowTicks=0;$script:MachineLastTicks=0
 $script:MachineHighSince=@{};$script:MachineAlerts=@{}
+$filterLabel=New-Object System.Windows.Forms.Label
+$filterLabel.Text='Exibir';$filterLabel.Size=New-Object System.Drawing.Size(45,24);$filterLabel.TextAlign='MiddleLeft';$form.Controls.Add($filterLabel)
+$script:SessionFilter=New-Object System.Windows.Forms.ComboBox
+$script:SessionFilter.DropDownStyle='DropDownList';$script:SessionFilter.Size=New-Object System.Drawing.Size(132,25)
+$script:SessionFilter.AccessibleName='Filtrar processos por estado'
+[void]$script:SessionFilter.Items.AddRange(@('Ambos','Abertos','Fechados'))
+$script:SessionFilter.SelectedIndex=0;$form.Controls.Add($script:SessionFilter)
+$script:SessionFilter.Add_SelectedIndexChanged({Apply-SessionFilter})
 $machineButton=New-Object System.Windows.Forms.Button
 $machineButton.Size=New-Object System.Drawing.Size(165,25)
 $machineButton.Text='Consumo da máquina';$machineButton.FlatStyle='Flat'
@@ -399,7 +423,10 @@ function Layout {
     $script:CpuChart.Left=24;$script:CpuChart.Top=298;$script:CpuChart.Width=$half;$script:CpuChart.Height=92
     $script:MemChart.Left=$memTitle.Left;$script:MemChart.Top=298;$script:MemChart.Width=$half;$script:MemChart.Height=92
     $sectionTop=if($script:GraphsVisible){400}else{276}
-    $sessionTitle.Top=$sectionTop;$sessionTitle.Width=$inner-325
+    $sessionTitle.Top=$sectionTop;$sessionTitle.Width=[Math]::Max(100,$w-560)
+    $sessionTitle.Text=if($sessionTitle.Width -ge 330){'Processos por abertura (mais recentes primeiro)'}else{'Processos por abertura'}
+    $filterLabel.Left=$w-530;$filterLabel.Top=$sectionTop
+    $script:SessionFilter.Left=$w-482;$script:SessionFilter.Top=$sectionTop-2
     $machineButton.Left=$w-337;$machineButton.Top=$sectionTop-3
     $toggle.Left=$w-164;$toggle.Top=$sectionTop-3
     $toggle.Text=if($script:GraphsVisible){'Ocultar gráficos'}else{'Mostrar gráficos'}
