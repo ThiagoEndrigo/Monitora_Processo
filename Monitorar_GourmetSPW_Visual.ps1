@@ -48,7 +48,7 @@ Add-Type -TypeDefinition $nativeCode -Language CSharp -ErrorAction Stop
 [MonitorCore]::SetTaskbarIdentity()
 
 $script:Base=if($env:MONITOR_GOURMET_BASE){$env:MONITOR_GOURMET_BASE}else{$PSScriptRoot};$script:Pattern='GourmetSPW*';$script:Applied=$null;$script:LogPath=Join-Path $script:Base 'Monitor_GourmetSPW.log';$script:History=Join-Path $script:Base ('Monitor_History_{0}.txt' -f (Get-Date -Format yyyyMMdd))
-$script:Monitoring=$false;$script:Stopped=$false;$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null};$script:Alerts=@{};$script:Rows=New-Object System.Collections.ArrayList;$script:LastTicks=0;$script:LastError=$null
+$script:Monitoring=$false;$script:Stopped=$false;$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null;Cpu=0;Working=0;WorkingPct=0};$script:Alerts=@{};$script:Rows=New-Object System.Collections.ArrayList;$script:LastTicks=0;$script:LastError=$null
 $script:Peaks=@{CPU=@{V=0;T=$null};Working=@{V=0;T=$null};Private=@{V=0;T=$null};Threads=@{V=0;T=$null};Handles=@{V=0;T=$null};Read=@{V=0;T=$null};Write=@{V=0;T=$null}};$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:KillCpuSince=$null;$script:KillMemSince=$null
 function Log([string]$m) {
     $m = $m -replace '[\r\n]+',' '
@@ -60,12 +60,12 @@ function Log([string]$m) {
 }
 function Dur([TimeSpan]$d){'{0:00}:{1:00}:{2:00}' -f [Math]::Floor($d.TotalHours),$d.Minutes,$d.Seconds}
 function Finish-Alerts([string]$reason,[datetime]$at){foreach($key in @($script:Alerts.Keys)){$peak=$script:Alerts[$key];Log ("PICO FINALIZADO ({0}): {1}; máximo {2:N1} {3} às {4}; começou às {5}; duração {6}" -f $reason,$key,$peak.Maximum,$peak.Unit,$peak.PeakAt.ToString('dd/MM/yyyy HH:mm:ss.fff'),$peak.Start.ToString('dd/MM/yyyy HH:mm:ss.fff'),(Dur ($at-$peak.Start)));$script:Alerts.Remove($key)}}
-function Clear-Stats{$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{}}
+function Clear-Stats{$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null;Cpu=0;Working=0;WorkingPct=0};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{}}
 function Update-Sample($s) {
     $t = $s.At
     $openCount=[int]$s.Items.Count
     if($openCount -gt $script:ConcurrentPeak.Count){
-        $script:ConcurrentPeak.Count=$openCount;$script:ConcurrentPeak.At=$t
+        $script:ConcurrentPeak=@{Count=$openCount;At=$t;Cpu=[double]$s.Cpu;Working=[double]$s.Working;WorkingPct=[double]$s.WorkingPct}
         if($openCount -gt 0){Log ("RECORDE SIMULTÂNEO: {0} processo(s) abertos às {1}" -f $openCount,$t.ToString('dd/MM/yyyy HH:mm:ss.fff'))}
     }
     $simultaneousAt=if($script:ConcurrentPeak.At){$script:ConcurrentPeak.At.ToString('dd/MM/yyyy HH:mm:ss.fff')}else{'--'}
@@ -73,7 +73,16 @@ function Update-Sample($s) {
     $script:OpenValue.ForeColor=if($openCount -gt 0){[System.Drawing.Color]::ForestGreen}else{[System.Drawing.Color]::DarkSlateBlue}
     $script:RecordValue.Text=if($script:ConcurrentPeak.At){[string]$script:ConcurrentPeak.Count}else{'—'}
     $script:RecordTime.Text=$simultaneousAt
-    $script:NowLine.Text=('CPU do grupo: {0:N1}%   |   CPU do PC: {1:N1}%   |   RAM: {2:N0} MB ({3:N1}%)' -f $s.Cpu,$s.SystemCpu,($s.Working/1MB),$s.WorkingPct)
+    $culture=[Globalization.CultureInfo]::GetCultureInfo('pt-BR')
+    $script:OpenCpu.Text=[string]::Format($culture,'{0:N1}%',$s.Cpu)
+    $script:OpenRam.Text=[string]::Format($culture,'{0:N0} MB ({1:N1}%)',($s.Working/1MB),$s.WorkingPct)
+    if($script:ConcurrentPeak.At){
+        $script:RecordCpu.Text=[string]::Format($culture,'{0:N1}%',$script:ConcurrentPeak.Cpu)
+        $script:RecordRam.Text=[string]::Format($culture,'{0:N0} MB ({1:N1}%)',($script:ConcurrentPeak.Working/1MB),$script:ConcurrentPeak.WorkingPct)
+    }else{
+        $script:RecordCpu.Text='—';$script:RecordRam.Text='—'
+    }
+    $script:NowLine.Text=[string]::Format($culture,'CPU do PC: {0:N1}%',$s.SystemCpu)
     $metrics = @{ CPU=[double]$s.Cpu; Working=[double]($s.Working/1MB); Private=[double]($s.Private/1MB); Threads=[double]$s.Threads; Handles=[double]$s.Handles; Read=[double]($s.ReadRate/1MB); Write=[double]($s.WriteRate/1MB) }
     foreach($key in $metrics.Keys){if($metrics[$key] -gt $script:Peaks[$key].V){$script:Peaks[$key].V=$metrics[$key];$script:Peaks[$key].T=$t}}
     $privateMb=$s.Private/1MB;if($privateMb -ge 2048){if($null -eq $script:PrivateSince){$script:PrivateSince=$t};$d=$t-$script:PrivateSince;if($d -gt $script:PrivateLongest){$script:PrivateLongest=$d}}else{$script:PrivateSince=$null}
@@ -139,9 +148,9 @@ $script:PatternBox=New-Object System.Windows.Forms.TextBox;$script:PatternBox.Te
 $card=New-Object System.Windows.Forms.Panel;$card.Location=New-Object System.Drawing.Point(24,62);$card.Size=New-Object System.Drawing.Size(1120,54);$card.BackColor=[System.Drawing.Color]::White;$card.BorderStyle='FixedSingle';$form.Controls.Add($card)
 $script:StatusLabel=New-Object System.Windows.Forms.Label;$script:StatusLabel.Text='Informe o processo e inicie a coleta.';$script:StatusLabel.Location=New-Object System.Drawing.Point(16,11);$script:StatusLabel.Size=New-Object System.Drawing.Size(1088,30);$script:StatusLabel.TextAlign='MiddleLeft';$script:StatusLabel.Font=New-Object System.Drawing.Font('Segoe UI',11,[System.Drawing.FontStyle]::Bold);$card.Controls.Add($script:StatusLabel)
 $summary=New-Object System.Windows.Forms.TableLayoutPanel
-$summary.Location=New-Object System.Drawing.Point(24,120);$summary.Size=New-Object System.Drawing.Size(760,78)
-$summary.ColumnCount=3;$summary.RowCount=3;$summary.CellBorderStyle='Single';$summary.BackColor=[System.Drawing.Color]::White
-foreach($pct in @(42,18,40)){$style=New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent,$pct);[void]$summary.ColumnStyles.Add($style)}
+$summary.Location=New-Object System.Drawing.Point(24,120);$summary.Size=New-Object System.Drawing.Size(900,78)
+$summary.ColumnCount=5;$summary.RowCount=3;$summary.CellBorderStyle='Single';$summary.BackColor=[System.Drawing.Color]::White
+foreach($pct in @(24,12,14,24,26)){$style=New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent,$pct);[void]$summary.ColumnStyles.Add($style)}
 foreach($pct in @(28,36,36)){$style=New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent,$pct);[void]$summary.RowStyles.Add($style)}
 function Add-SummaryCell([string]$value,[int]$column,[int]$row){
     $cell=New-Object System.Windows.Forms.Label;$cell.Text=$value;$cell.Dock='Fill';$cell.TextAlign='MiddleLeft';$cell.Padding=New-Object System.Windows.Forms.Padding(8,0,0,0)
@@ -149,9 +158,9 @@ function Add-SummaryCell([string]$value,[int]$column,[int]$row){
     if($row -eq 0 -or $column -eq 1){$cell.Font=New-Object System.Drawing.Font('Segoe UI',9,[System.Drawing.FontStyle]::Bold)}
     $summary.Controls.Add($cell,$column,$row);return $cell
 }
-[void](Add-SummaryCell 'Indicador' 0 0);[void](Add-SummaryCell 'Quantidade' 1 0);[void](Add-SummaryCell 'Horário do recorde' 2 0)
-[void](Add-SummaryCell 'Abertos agora' 0 1);$script:OpenValue=Add-SummaryCell '—' 1 1;[void](Add-SummaryCell '—' 2 1)
-[void](Add-SummaryCell 'Recorde simultâneo' 0 2);$script:RecordValue=Add-SummaryCell '—' 1 2;$script:RecordTime=Add-SummaryCell '—' 2 2
+[void](Add-SummaryCell 'Indicador' 0 0);[void](Add-SummaryCell 'Processos' 1 0);[void](Add-SummaryCell 'CPU grupo' 2 0);[void](Add-SummaryCell 'RAM do grupo' 3 0);[void](Add-SummaryCell 'Horário do recorde' 4 0)
+[void](Add-SummaryCell 'Abertos agora' 0 1);$script:OpenValue=Add-SummaryCell '—' 1 1;$script:OpenCpu=Add-SummaryCell '—' 2 1;$script:OpenRam=Add-SummaryCell '—' 3 1;[void](Add-SummaryCell '—' 4 1)
+[void](Add-SummaryCell 'Recorde simultâneo' 0 2);$script:RecordValue=Add-SummaryCell '—' 1 2;$script:RecordCpu=Add-SummaryCell '—' 2 2;$script:RecordRam=Add-SummaryCell '—' 3 2;$script:RecordTime=Add-SummaryCell '—' 4 2
 $form.Controls.Add($summary)
 $script:NowLine=New-Object System.Windows.Forms.Label;$script:NowLine.Text='CPU e RAM: aguardando amostras';$script:NowLine.Location=New-Object System.Drawing.Point(24,202);$script:NowLine.Size=New-Object System.Drawing.Size(1120,24);$form.Controls.Add($script:NowLine)
 $script:PeakLine1=New-Object System.Windows.Forms.Label;$script:PeakLine1.Text='Picos: aguardando amostras';$script:PeakLine1.Location=New-Object System.Drawing.Point(24,226);$script:PeakLine1.Size=New-Object System.Drawing.Size(1120,22);$form.Controls.Add($script:PeakLine1)
@@ -180,7 +189,7 @@ function Layout {
     $px=[Math]::Max(360,$w-380);$label.Left=$px;$script:PatternBox.Left=$px+125
     $script:PatternBox.Width=[Math]::Max(100,$w-$script:PatternBox.Left-24)
     $title.Width=[Math]::Min(330,$px-42);$card.Width=$inner;$script:StatusLabel.Width=$inner-28
-    $summary.Width=[Math]::Min(760,$inner);$script:NowLine.Width=$inner
+    $summary.Width=[Math]::Min(900,$inner);$script:NowLine.Width=$inner
     $script:PeakLine1.Width=$inner;$script:PeakLine2.Width=$inner
     $half=[Math]::Floor(($inner-20)/2)
     $cpuTitle.Visible=$script:GraphsVisible;$memTitle.Visible=$script:GraphsVisible
@@ -220,7 +229,7 @@ $script:MemChart.Add_Paint({param($sender,$e)$g=$e.Graphics;$g.SmoothingMode=[Sy
 
 $script:UiTimer=New-Object System.Windows.Forms.Timer;$script:UiTimer.Interval=100
 $script:UiTimer.Add_Tick({if(-not $script:Monitoring){return};$s=[MonitorCore]::Latest();if($null -eq $s -or $s.At.Ticks -le $script:LastTicks){return};$script:LastTicks=$s.At.Ticks;if($s.Error){if($s.Error -ne $script:LastError){Log ('ERRO: '+$s.Error);$script:LastError=$s.Error};$script:StatusLabel.Text='Erro na coleta/gravacao; veja o log';return};$script:LastError=$null;Update-Sample $s})
-$script:StartButton.Add_Click({$p=$script:PatternBox.Text.Trim();if([string]::IsNullOrWhiteSpace($p) -or $p -match '^\*+$'){[System.Windows.Forms.MessageBox]::Show('Informe um padrao especifico, como GourmetSPW*','Monitora Processo')|Out-Null;return};if($p -ne $script:Applied){$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{};$script:Applied=$p;Log ('PADRAO '+$p+'; painel reiniciado; histórico anterior mantido.')};$script:Pattern=$p;$script:History=Join-Path $script:Base ('Monitor_History_{0}.txt' -f (Get-Date -Format yyyyMMdd));$script:PatternBox.Enabled=$false;$script:Monitoring=$true;$script:Stopped=$false;$script:PrivateSince=$null;$script:KillCpuSince=$null;$script:KillMemSince=$null;$script:LastTicks=0;$script:LastError=$null;[MonitorCore]::Start($p,$script:History);$script:UiTimer.Start();$script:StartButton.Enabled=$false;$script:StopButton.Enabled=$true;Log ('INICIO coleta 500 ms: '+$p)})
+$script:StartButton.Add_Click({$p=$script:PatternBox.Text.Trim();if([string]::IsNullOrWhiteSpace($p) -or $p -match '^\*+$'){[System.Windows.Forms.MessageBox]::Show('Informe um padrao especifico, como GourmetSPW*','Monitora Processo')|Out-Null;return};if($p -ne $script:Applied){$script:Sessions=@{};$script:ConcurrentPeak=@{Count=0;At=$null;Cpu=0;Working=0;WorkingPct=0};$script:SessionGrid.Rows.Clear();[void]$script:Graph.Clear();foreach($k in $script:Peaks.Keys){$script:Peaks[$k]=@{V=0;T=$null}};$script:PrivateSince=$null;$script:PrivateLongest=[TimeSpan]::Zero;$script:Alerts=@{};$script:Applied=$p;Log ('PADRAO '+$p+'; painel reiniciado; histórico anterior mantido.')};$script:Pattern=$p;$script:History=Join-Path $script:Base ('Monitor_History_{0}.txt' -f (Get-Date -Format yyyyMMdd));$script:PatternBox.Enabled=$false;$script:Monitoring=$true;$script:Stopped=$false;$script:PrivateSince=$null;$script:KillCpuSince=$null;$script:KillMemSince=$null;$script:LastTicks=0;$script:LastError=$null;[MonitorCore]::Start($p,$script:History);$script:UiTimer.Start();$script:StartButton.Enabled=$false;$script:StopButton.Enabled=$true;Log ('INICIO coleta 500 ms: '+$p)})
 $script:StopButton.Add_Click({Finish-Alerts 'pausa solicitada' (Get-Date);$script:Monitoring=$false;$script:UiTimer.Stop();[MonitorCore]::Stop();$script:PatternBox.Enabled=$true;$script:StartButton.Enabled=$true;$script:StopButton.Enabled=$false;$script:PrivateSince=$null;$script:KillCpuSince=$null;$script:KillMemSince=$null;Log 'PAUSA; edite o padrao e inicie para continuar.'})
 $open.Add_Click({if(Test-Path $script:History){Start-Process notepad.exe -ArgumentList ('"'+$script:History+'"')}else{[System.Windows.Forms.MessageBox]::Show('Inicie a coleta para criar o histórico TXT.','Monitora Processo')|Out-Null}})
 $form.Add_Shown({
